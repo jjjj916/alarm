@@ -1445,6 +1445,12 @@
     input:checked + .pill-slider:before {
       transform: translateX(20px);
     }
+    /* 최근 알람 결과 카드 */
+    .text-\[12px\] { font-size: 12px; line-height: 1.5; }
+    .inline-flex { display: inline-flex; }
+    .aj-row + .aj-row { border-top: 1px solid rgba(0,0,0,.06); }
+    html.dark .aj-row + .aj-row { border-top-color: rgba(255,255,255,.08); }
+
     /* ===== 다크 모드 ===== */
     html.dark body { background-color: #0b0b0d; color: #f3f4f6; }
     html.dark .clean-card { background-color: #1c1c1e; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
@@ -4767,6 +4773,270 @@
       render();
       checkMissed();
       Promise.all([checkServer(), checkPush()]).then(render);
+    })();
+
+
+    /* ── 알람 기록 + '최근 알람 결과': 예정 → 푸시 도착 → 소리 → 끔 단계를 남겨, 안 울린 이유를 보여 줌 ── */
+    (function alarmJournal() {
+      const KEY = 'alarm_journal';
+      const KEEP_MS = 7 * 86400000;
+      const LATE_MS = 60 * 60 * 1000;            // 이 시간 동안 아무것도 없으면 '안 울림'으로 판정
+      const GROUP_MS = 3 * 60 * 60 * 1000;       // 한 회차(스누즈 포함)로 묶는 범위
+      const ls = {
+        get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+        set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }
+      };
+      const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const nowMs = () => { try { return getSynchronizedNow().getTime(); } catch (e) { return Date.now(); } };
+
+      function load() { try { const v = JSON.parse(ls.get(KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+      function save(list) {
+        const cut = Date.now() - KEEP_MS - 86400000;
+        ls.set(KEY, JSON.stringify(list.filter((e) => Number(e.t) > cut).sort((a, b) => a.t - b.t).slice(-400)));
+      }
+      function add(ev) { const list = load(); list.push(Object.assign({ t: nowMs(), src: 'app' }, ev)); save(list); }
+
+      // 서비스 워커가 남긴 기록(푸시 도착, 알림에서 끄기)을 가져와 합침
+      async function pullSw() {
+        try {
+          if (!('caches' in window)) return;
+          const c = await caches.open('alarm-state');
+          const res = await c.match('/__log');
+          if (!res) return;
+          const sw = await res.json().catch(() => []);
+          if (!Array.isArray(sw) || !sw.length) return;
+          const list = load();
+          const seen = new Set(list.map((e) => `${e.src}|${e.k}|${e.id}|${e.t}`));
+          let added = 0;
+          sw.forEach((e) => { const k = `sw|${e.k}|${e.id}|${e.t}`; if (!seen.has(k)) { list.push(Object.assign({}, e, { src: 'sw' })); seen.add(k); added++; } });
+          if (added) save(list);
+        } catch (e) {}
+      }
+
+      // ── 앱에서 일어난 일 기록 ──
+      let lastRing = null;
+      const _prevTrigger = triggerAlarm;
+      triggerAlarm = function (alarm) {
+        try {
+          if (alarm) {
+            lastRing = { id: String(alarm.id || ''), name: alarm.name || '' };
+            add({ k: 'ring', id: lastRing.id, name: lastRing.name, bg: document.visibilityState !== 'visible', lvl: Number(alarm.snoozeLevel) || 0 });
+          }
+        } catch (e) {}
+        const r = _prevTrigger.apply(this, arguments);
+        setTimeout(render, 500);
+        return r;
+      };
+      const hook = (btnId, k) => {
+        const b = document.getElementById(btnId);
+        if (!b) return;
+        b.addEventListener('click', () => {
+          try {
+            const a = (typeof currentRingingAlarm !== 'undefined' && currentRingingAlarm) || lastRing;
+            if (a) add({ k, id: String(a.id || ''), name: a.name || '' });
+          } catch (e) {}
+          setTimeout(render, 300);
+        }, true);
+      };
+      hook('stopAlarmBtn', 'stop');
+      hook('snoozeAlarmBtn', 'snooze');
+
+      // ── 회차(예정된 알람 1번) 만들기 ──
+      function occurrences() {
+        const now = nowMs();
+        const from = now - KEEP_MS;
+        const events = load().filter((e) => Number(e.t) >= from - GROUP_MS);
+        const occ = [];
+        const list = (typeof alarms !== 'undefined' && Array.isArray(alarms)) ? alarms : [];
+
+        list.forEach((a) => {
+          const created = Number(a.id) || 0;
+          if (!a.isRepeating) {
+            const at = Number(a.singleShotAt) || 0;
+            if (at && at >= from && at <= now) occ.push({ id: String(a.id), name: a.name || '알람', at, enabled: true });
+            return;
+          }
+          const [h, m] = String(a.time || '').split(':').map(Number);
+          if (!Number.isFinite(h) || !Number.isFinite(m)) return;
+          for (let d = 0; d < 7; d++) {
+            const day = new Date(now); day.setDate(day.getDate() - d); day.setHours(h, m, 0, 0);
+            const at = day.getTime();
+            if (at < from || at > now || at < created) continue;
+            if (!(a.days || []).includes(day.getDay())) continue;
+            occ.push({ id: String(a.id), name: a.name || '알람', at, enabled: Boolean(a.enabled) });
+          }
+        });
+
+        // 각 기록을 그 알람의 가장 가까운 앞 회차에 붙임
+        occ.sort((x, y) => x.at - y.at).forEach((o) => { o.ev = []; });
+        const orphan = [];
+        events.forEach((e) => {
+          const t = Number(e.t);
+          const at = Number(e.at) || 0;
+          let best = null;
+          occ.forEach((o) => {
+            if (o.id !== String(e.id || '')) return;
+            const ref = at || t;
+            if (ref >= o.at - 2 * 60000 && ref <= o.at + GROUP_MS && (!best || o.at > best.at)) best = o;
+          });
+          if (best) best.ev.push(e); else orphan.push(e);
+        });
+
+        // 목록에 없는 알람(지운 알람 등)의 기록도 회차로 묶어 보여 줌
+        orphan.sort((x, y) => x.t - y.t).forEach((e) => {
+          if (Number(e.t) < from) return;
+          const id = String(e.id || '');
+          let g = occ.find((o) => o.adhoc && o.id === id && Number(e.t) - o.at <= GROUP_MS);
+          if (!g) { g = { id, name: e.name || '알람', at: Number(e.at) || Number(e.t), adhoc: true, enabled: true, ev: [] }; occ.push(g); }
+          if (!g.name || g.name === '알람') g.name = e.name || g.name;
+          g.ev.push(e);
+        });
+
+        // 꺼 둔 반복 알람은 기록이 있을 때만 표시
+        return occ.filter((o) => o.enabled || o.ev.length).sort((x, y) => y.at - x.at);
+      }
+
+      // ── 판정 ──
+      function judge(o) {
+        const now = nowMs();
+        const has = (k) => o.ev.filter((e) => e.k === k);
+        const push = has('push'), ring = has('ring'), stop = has('stop'), snooze = has('snooze');
+        const nd = has('ndismiss'), nopen = has('nopen'), nclose = has('nclose');
+        const first = (arr) => arr.length ? Math.min(...arr.map((e) => Number(e.t))) : 0;
+        const firstRing = first(ring), firstPush = first(push);
+        const endT = Math.max(first(stop) && Math.max(...stop.map((e) => Number(e.t))), first(nd) && Math.max(...nd.map((e) => Number(e.t))));
+        const lateMin = firstRing ? Math.round((firstRing - o.at) / 60000) : 0;
+        const steps = [
+          { label: '📡 푸시 도착', ok: push.length > 0, time: firstPush },
+          { label: '🔊 앱 소리', ok: ring.length > 0, time: firstRing },
+          { label: nd.length && !stop.length ? '🔕 알림에서 끔' : '✅ 끔', ok: Boolean(endT), time: endT }
+        ];
+        if (snooze.length) steps.splice(2, 0, { label: `💤 다시 울림 ${snooze.length}회`, ok: true, time: 0 });
+
+        let level, title, why = '', fix = '';
+        if (now - o.at < LATE_MS && !endT && !ring.length && !push.length) {
+          level = 'wait'; title = '기다리는 중';
+          why = '알람 시각이 막 지났어요. 1시간 안에 앱을 열면 바로 울려요.';
+        } else if (endT) {
+          level = 'ok'; title = nd.length && !stop.length ? '알림에서 껐어요' : '정상적으로 울리고 껐어요';
+          if (!ring.length && nd.length) why = '앱 소리 없이 알림 소리로만 깨웠어요.';
+          else if (lateMin >= 2) {
+            level = 'warn'; title = `${lateMin}분 늦게 울렸어요`;
+            why = push.length && nopen.length ? '푸시는 제때 왔지만 앱이 닫혀 있어서, 알림을 누른 뒤에야 앱 소리가 났어요.' : '앱이 멈춰 있다가 늦게 깨어났어요.';
+            fix = 'appclosed';
+          }
+        } else if (ring.length) {
+          level = 'warn'; title = '울렸지만 끄지 않았어요';
+          why = ring.some((e) => e.bg) ? '앱이 뒤에서 울렸는데 끄기 기록이 없어요. 소리를 못 들었을 수 있어요.' : '끄기 기록이 없어요. 소리를 못 들었을 수 있어요.';
+          fix = 'volume';
+        } else if (push.length) {
+          level = 'bad'; title = '알림만 오고 앱은 안 울렸어요';
+          why = nclose.length ? '알림이 왔지만 밀어서 지웠고, 앱은 닫혀 있어서 소리가 나지 않았어요.' : '푸시 알림은 도착했지만 앱이 닫혀 있어서 앱 알람음이 나지 않았어요.';
+          fix = 'appclosed';
+        } else {
+          level = 'bad'; title = '아무 기록이 없어요';
+          why = '푸시도 오지 않았고 앱도 열려 있지 않았어요. 푸시 알림이 꺼져 있었거나, 휴대폰이 꺼졌거나, 절전 모드가 푸시를 막았을 수 있어요.';
+          fix = 'nopush';
+        }
+        return { level, title, why, fix, steps };
+      }
+
+      const FIX = {
+        appclosed: IS_IOS
+          ? { text: '아이폰은 <b>기본 시계 연동</b>을 켜 두면 앱이 닫혀 있어도 기본 시계가 깨워요.', btn: 'esIosClock', label: '기본 시계 연동' }
+          : { text: '<b>삼성 루틴</b>을 켜 두면 알람 시각에 앱이 저절로 열려 울려요. 나갈 땐 뒤로가기 대신 홈 버튼을 눌러 주세요.', btn: 'esRoutine', label: '루틴 설정' },
+        volume: { text: '앱 알람음은 <b>미디어 볼륨</b>을 따라요. 볼륨을 올리고 <b>1분 알람 점검</b>으로 확인해 보세요.', btn: '', label: '' },
+        nopush: { text: '위쪽 <b>🔔 푸시 알림</b>을 켜고, 배터리 설정에서 브라우저를 <b>제한 없음</b>으로 바꿔 주세요.', btn: 'pushSubscribeBtn', label: '푸시 알림 켜기' }
+      };
+      const COLORS = {
+        ok: 'bg-white', wait: 'bg-white',
+        warn: 'bg-amber-50 border border-amber-200/70',
+        bad: 'bg-rose-50 border border-rose-200'
+      };
+      const ICON = { ok: '✅', wait: '⏳', warn: '⚠️', bad: '❌' };
+      const TXT = { ok: 'text-gray-900', wait: 'text-gray-700', warn: 'text-amber-700', bad: 'text-rose-700' };
+
+      const pad = (n) => String(n).padStart(2, '0');
+      const hm = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+      function dayLabel(t) {
+        const d = new Date(t), n = new Date(nowMs());
+        const a = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        const b = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
+        const diff = Math.round((b - a) / 86400000);
+        if (diff === 0) return '오늘';
+        if (diff === 1) return '어제';
+        return `${d.getMonth() + 1}/${d.getDate()}(${'일월화수목금토'[d.getDay()]})`;
+      }
+      function stepsHtml(steps) {
+        return steps.map((s) => `<span class="inline-flex items-center px-2 py-1 rounded-full text-[10px] font-bold ${s.ok ? 'bg-blue-50 text-[#0381fe]' : 'bg-gray-100 text-gray-400'}">${s.ok ? '' : '✕ '}${s.label}${s.ok && s.time ? ' ' + hm(s.time) : ''}</span>`).join('<span class="text-gray-400 text-[10px]">›</span>');
+      }
+
+      // ── 카드 ──
+      const card = document.createElement('div');
+      card.id = 'alarmJournalCard';
+      const tab = document.getElementById('tab-alarm');
+      const anchorEl = document.getElementById('easySetupCard');
+      if (anchorEl && anchorEl.parentNode) anchorEl.parentNode.insertBefore(card, anchorEl.nextSibling);
+      else if (tab) tab.prepend(card);
+      const oldBanner = document.getElementById('easyBanner');   // 예전 '놓친 알람' 안내는 이 카드가 대신함
+      if (oldBanner) oldBanner.style.display = 'none';
+      let open = false;
+
+      function render() {
+        let occ;
+        try { occ = occurrences(); } catch (e) { occ = []; }
+        if (!occ.length) { card.className = 'hidden'; card.innerHTML = ''; return; }
+        const latest = occ.find((o) => judge(o).level !== 'wait') || occ[0];
+        const j = judge(latest);
+        const f = j.fix && FIX[j.fix];
+        const okCount = occ.filter((o) => judge(o).level === 'ok').length;
+        const done = occ.filter((o) => judge(o).level !== 'wait').length;
+
+        card.className = `clean-card p-4 text-left space-y-2 ${COLORS[j.level]}`;
+        card.innerHTML = `
+          <div class="flex items-center justify-between">
+            <p class="text-sm font-extrabold text-gray-900">🌙 최근 알람 결과</p>
+            <span class="text-[11px] font-bold text-gray-500">7일 ${okCount}/${done} 정상</span>
+          </div>
+          <div>
+            <p class="text-[11px] font-bold text-gray-500">${dayLabel(latest.at)} ${hm(latest.at)} · ${esc(latest.name)}</p>
+            <p class="text-base font-extrabold ${TXT[j.level]}">${ICON[j.level]} ${esc(j.title)}</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1">${stepsHtml(j.steps)}</div>
+          ${j.why ? `<p class="text-[12px] leading-relaxed text-gray-700">${esc(j.why)}</p>` : ''}
+          ${f ? `<p class="text-[12px] leading-relaxed text-gray-700">👉 ${f.text}</p>` : ''}
+          <div class="flex flex-wrap gap-2 pt-1">
+            ${f && f.btn ? `<button type="button" id="ajFix" class="px-3 py-1.5 rounded-full text-[11px] font-bold bg-[#0381fe] text-white">${f.label}</button>` : ''}
+            <button type="button" id="ajToggle" class="px-3 py-1.5 rounded-full text-[11px] font-bold bg-[#f2f4f7] text-gray-700">${open ? '기록 접기' : '7일 기록 보기'}</button>
+          </div>
+          <div id="ajList" class="${open ? '' : 'hidden'} pt-1">
+            ${occ.map((o) => { const r = judge(o); return `
+              <div class="aj-row py-2">
+                <div class="flex items-center justify-between gap-2">
+                  <p class="text-[12px] font-bold text-gray-800">${dayLabel(o.at)} ${hm(o.at)} · ${esc(o.name)}</p>
+                  <p class="text-[11px] font-bold ${TXT[r.level]} whitespace-nowrap">${ICON[r.level]} ${esc(r.title)}</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-1 mt-1">${stepsHtml(r.steps)}</div>
+              </div>`; }).join('')}
+            <div class="aj-row pt-2"><button type="button" id="ajClear" class="text-[11px] font-bold text-gray-400">기록 지우기</button></div>
+          </div>`;
+
+        const fixBtn = document.getElementById('ajFix');
+        if (fixBtn && f) fixBtn.onclick = () => { const t = document.getElementById(f.btn); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.click(); } };
+        document.getElementById('ajToggle').onclick = () => { open = !open; render(); };
+        document.getElementById('ajClear').onclick = async () => {
+          if (!confirm('알람 기록을 모두 지울까요?')) return;
+          ls.set(KEY, '[]');
+          try { const c = await caches.open('alarm-state'); await c.delete('/__log'); } catch (e) {}
+          render();
+        };
+      }
+
+      async function refresh() { await pullSw(); render(); }
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+      if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', () => setTimeout(refresh, 800));
+      setInterval(render, 60000);
+      refresh();
     })();
 
   </script>

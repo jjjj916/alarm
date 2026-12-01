@@ -6,7 +6,7 @@
  * (이전 버전은 알람을 끈 직후 도착한 푸시를 알림 없이 무시해서 이후 푸시가 오지 않는 문제가 있었습니다.)
  */
 
-const CACHE_NAME = 'smart-clock-v20261121-c';
+const CACHE_NAME = 'smart-clock-v20261201-a';
 
 self.addEventListener('install', () => self.skipWaiting());
 
@@ -75,11 +75,26 @@ self.addEventListener('push', (event) => {
     }
     // 반드시 알림을 먼저 띄웁니다.
     await self.registration.showNotification(payload.title || '⏰ 알람', options);
+    if (isAlarmPayload(payload)) await logAlarmEvent({ k: 'push', id: payload.alarmId || '', name: payload.name || '', at: Number(payload.at) || 0, lvl: Number(payload.snoozeLevel) || 0 });
 
     const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of allClients) client.postMessage({ type: 'PUSH_ALARM_TRIGGER', payload });
   })());
 });
+
+// 알람 기록: 휴대폰이 푸시를 받았는지 / 알림에서 어떻게 처리했는지 (앱의 '최근 알람 결과'에서 읽음)
+async function logAlarmEvent(ev) {
+  try {
+    const c = await caches.open('alarm-state');
+    const old = await c.match('/__log');
+    let list = old ? await old.json().catch(() => []) : [];
+    if (!Array.isArray(list)) list = [];
+    list.push(Object.assign({ t: Date.now(), src: 'sw' }, ev));
+    list = list.filter((x) => Date.now() - Number(x.t || 0) < 8 * 86400000).slice(-200);
+    await c.put('/__log', new Response(JSON.stringify(list), { headers: { 'Content-Type': 'application/json' } }));
+  } catch (e) {}
+}
+function isAlarmPayload(p) { return p && p.type !== 'timer' && p.type !== 'test'; }
 
 // 앱이 닫힌 채 알림에서 끈 경우, 나중에 앱이 열렸을 때 다시 울리지 않도록 기록
 async function recordDismiss(alarmId) {
@@ -115,6 +130,7 @@ self.addEventListener('notificationclick', (event) => {
       const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of allClients) client.postMessage({ type: 'ALARM_DISMISSED_FROM_PUSH', alarmId: payload.alarmId || '' });
       await recordDismiss(payload.alarmId);
+      if (isAlarmPayload(payload)) await logAlarmEvent({ k: 'ndismiss', id: payload.alarmId || '' });
       await sendDismiss(payload.alarmId);
     })());
     return;
@@ -130,6 +146,7 @@ self.addEventListener('notificationclick', (event) => {
   }
 
   event.waitUntil((async () => {
+    if (isAlarmPayload(payload)) await logAlarmEvent({ k: 'nopen', id: payload.alarmId || '' });
     let targetUrl;
     if (payload.type === 'timer') {
       targetUrl = `/?${new URLSearchParams({ triggerTimer: '1', timerMs: String(payload.totalMs || 0) })}`;
@@ -157,4 +174,10 @@ self.addEventListener('notificationclick', (event) => {
     }
     if (self.clients.openWindow) await self.clients.openWindow(targetUrl);
   })());
+});
+
+// 알림을 밀어서 지운 경우 (알람은 끄지 않은 상태)
+self.addEventListener('notificationclose', (event) => {
+  const payload = (event.notification && event.notification.data) || {};
+  if (isAlarmPayload(payload) && payload.alarmId) event.waitUntil(logAlarmEvent({ k: 'nclose', id: payload.alarmId }));
 });
