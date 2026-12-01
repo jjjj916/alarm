@@ -7,6 +7,37 @@
   
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#f6f7f9">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    // 화면 테마: system(휴대폰 설정 따라감) / light / dark — 그리기 전에 적용해서 깜빡임 방지
+    (function () {
+      var pref = 'system';
+      try { pref = localStorage.getItem('theme_pref') || 'system'; } catch (e) {}
+      var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+      function apply() {
+        var dark = pref === 'dark' || (pref === 'system' && mq && mq.matches);
+        var root = document.documentElement;
+        root.classList.toggle('dark', dark);
+        root.style.colorScheme = dark ? 'dark' : 'light';
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', dark ? '#0b0b0d' : '#f6f7f9');
+        var b = document.getElementById('themeToggleBtn');
+        if (b) b.textContent = pref === 'system' ? '📱 자동' : (pref === 'dark' ? '🌙 다크' : '☀️ 라이트');
+      }
+      window.__theme = {
+        get: function () { return pref; },
+        set: function (v) { pref = v; try { localStorage.setItem('theme_pref', v); } catch (e) {} apply(); },
+        cycle: function () { this.set(pref === 'system' ? 'light' : (pref === 'light' ? 'dark' : 'system')); },
+        apply: apply
+      };
+      if (mq) {
+        var onChange = function () { if (pref === 'system') apply(); };
+        if (mq.addEventListener) mq.addEventListener('change', onChange); else if (mq.addListener) mq.addListener(onChange);
+      }
+      apply();
+      document.addEventListener('DOMContentLoaded', apply);
+    })();
+  </script>
   
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -1414,6 +1445,67 @@
     input:checked + .pill-slider:before {
       transform: translateX(20px);
     }
+    /* ===== 다크 모드 ===== */
+    html.dark body { background-color: #0b0b0d; color: #f3f4f6; }
+    html.dark .clean-card { background-color: #1c1c1e; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
+    html.dark .pill-slider { background-color: #48484a; }
+    html.dark input:checked + .pill-slider { background-color: #0a84ff; }
+    html.dark ::placeholder { color: #6b7280; }
+    html.dark .bg-white { background-color: #1c1c1e; }
+    html.dark .bg-white\/95 { background-color: rgba(28,28,30,.95); }
+    html.dark .bg-\[\#f2f4f7\] { background-color: #2c2c2e; }
+    html.dark .bg-\[\#f6f7f9\]\/95 { background-color: rgba(11,11,13,.92); }
+    html.dark .bg-gray-100 { background-color: #2c2c2e; }
+    html.dark .bg-gray-300 { background-color: #48484a; }
+    html.dark .bg-blue-50 { background-color: rgba(10,132,255,.16); }
+    html.dark .bg-blue-50\/90 { background-color: rgba(10,132,255,.18); }
+    html.dark .bg-blue-100 { background-color: rgba(10,132,255,.26); }
+    html.dark .bg-amber-50, html.dark .bg-amber-50\/95 { background-color: rgba(245,158,11,.13); }
+    html.dark .bg-amber-100 { background-color: rgba(245,158,11,.22); }
+    html.dark .bg-amber-200\/70 { background-color: rgba(245,158,11,.28); }
+    html.dark .bg-rose-50 { background-color: rgba(244,63,94,.13); }
+    html.dark .bg-rose-100 { background-color: rgba(244,63,94,.22); }
+    html.dark .bg-orange-100 { background-color: rgba(249,115,22,.22); }
+    html.dark .bg-black\/40 { background-color: rgba(0,0,0,.6); }
+    html.dark .hover\:bg-gray-50:hover { background-color: #2c2c2e; }
+    html.dark .hover\:bg-gray-200:hover { background-color: #3a3a3c; }
+    html.dark .hover\:bg-blue-50:hover { background-color: rgba(10,132,255,.2); }
+    html.dark .hover\:bg-blue-50\/30:hover { background-color: rgba(10,132,255,.1); }
+    html.dark .hover\:bg-blue-100:hover { background-color: rgba(10,132,255,.3); }
+    html.dark .hover\:bg-amber-200:hover { background-color: rgba(245,158,11,.32); }
+    html.dark .hover\:bg-rose-50:hover { background-color: rgba(244,63,94,.18); }
+    html.dark .focus\:bg-white:focus { background-color: #3a3a3c; }
+    html.dark .text-gray-900 { color: #f3f4f6; }
+    html.dark .text-gray-800 { color: #e5e7eb; }
+    html.dark .text-gray-700 { color: #d1d5db; }
+    html.dark .text-gray-600 { color: #b4bac4; }
+    html.dark .text-gray-500 { color: #9ca3af; }
+    html.dark .text-gray-400 { color: #7c8491; }
+    html.dark .hover\:text-gray-600:hover { color: #d1d5db; }
+    html.dark .text-\[\#0381fe\], html.dark .hover\:text-\[\#0381fe\]:hover { color: #409cff; }
+    html.dark .text-blue-500 { color: #60a5fa; }
+    html.dark .text-amber-950, html.dark .text-amber-900 { color: #fde68a; }
+    html.dark .text-amber-700 { color: #fcd34d; }
+    html.dark .text-amber-600 { color: #fbbf24; }
+    html.dark .text-rose-700, html.dark .text-rose-600 { color: #fda4af; }
+    html.dark .text-rose-500, html.dark .hover\:text-rose-500:hover { color: #fb7185; }
+    html.dark .text-sky-700 { color: #7dd3fc; }
+    html.dark .text-cyan-600 { color: #22d3ee; }
+    html.dark .text-purple-700 { color: #c4b5fd; }
+    html.dark .text-orange-700 { color: #fdba74; }
+    html.dark .text-emerald-700, html.dark .text-emerald-600 { color: #6ee7b7; }
+    html.dark .border-gray-100 { border-color: rgba(255,255,255,.07); }
+    html.dark .border-gray-200, html.dark .border-gray-200\/70, html.dark .border-gray-200\/80 { border-color: rgba(255,255,255,.12); }
+    html.dark .border-amber-200\/50, html.dark .border-amber-200\/70, html.dark .border-amber-200\/90 { border-color: rgba(245,158,11,.32); }
+    html.dark .border-blue-200, html.dark .border-blue-200\/80 { border-color: rgba(10,132,255,.38); }
+    html.dark .border-rose-200 { border-color: rgba(244,63,94,.38); }
+    html.dark .border-sky-200 { border-color: rgba(56,189,248,.35); }
+    html.dark .border-cyan-300 { border-color: rgba(34,211,238,.42); }
+    html.dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]) { border-color: rgba(255,255,255,.07); }
+    html.dark circle[stroke="#f2f4f7"] { stroke: #2c2c2e; }
+    html.dark .theme-dlg { background: #1c1c1e !important; }
+    html.dark .theme-dlg .t1 { color: #f3f4f6 !important; }
+    html.dark .theme-dlg .t2 { color: #b4bac4 !important; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col items-center px-4">
@@ -1429,6 +1521,7 @@
       </div>
       
       <div class="flex items-center gap-1.5 flex-wrap justify-end">
+        <button id="themeToggleBtn" type="button" onclick="window.__theme.cycle()" title="화면 모드: 자동(휴대폰 설정) → 라이트 → 다크" class="px-2.5 py-1.5 bg-white text-gray-600 rounded-full text-[11px] font-bold shadow-sm border border-gray-200/80 hover:bg-gray-50 transition">📱 자동</button>
         <button id="pushSubscribeBtn" class="px-2.5 py-1.5 bg-white text-gray-600 rounded-full text-[11px] font-bold shadow-sm border border-gray-200/80 hover:bg-gray-50 transition">
           🔔 푸시 알림: OFF
         </button>
@@ -4373,10 +4466,10 @@
       const ov = document.createElement('div');
       ov.id = 'tapToArmOverlay';
       ov.style.cssText = 'position:fixed;inset:0;z-index:9998;display:none;align-items:center;justify-content:center;background:rgba(15,23,42,.78);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);padding:24px;';
-      ov.innerHTML = '<div style="background:#fff;border-radius:24px;padding:28px 24px;max-width:340px;width:100%;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.25)">'
+      ov.innerHTML = '<div class="theme-dlg" style="background:#fff;border-radius:24px;padding:28px 24px;max-width:340px;width:100%;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.25)">'
         + '<div style="font-size:44px;line-height:1">👆</div>'
-        + '<div style="font-size:18px;font-weight:800;color:#111827;margin-top:12px">화면을 한 번 탭해 주세요</div>'
-        + '<div style="font-size:13px;color:#4b5563;margin-top:8px;line-height:1.6">터치 전에는 브라우저가 소리를 막아서<br>홈으로 나가면 <b>알람음이 울리지 않아요.</b><br>탭하면 백그라운드에서도 울리도록 준비돼요.</div>'
+        + '<div class="t1" style="font-size:18px;font-weight:800;color:#111827;margin-top:12px">화면을 한 번 탭해 주세요</div>'
+        + '<div class="t2" style="font-size:13px;color:#4b5563;margin-top:8px;line-height:1.6">터치 전에는 브라우저가 소리를 막아서<br>홈으로 나가면 <b>알람음이 울리지 않아요.</b><br>탭하면 백그라운드에서도 울리도록 준비돼요.</div>'
         + '<button type="button" style="margin-top:18px;width:100%;padding:14px;border-radius:14px;background:#0381fe;color:#fff;font-weight:800;font-size:15px;border:none">탭해서 알람 준비하기</button>'
         + (IS_ANDROID ? '<div style="font-size:12px;color:#e11d48;margin-top:12px;font-weight:700">나갈 땐 뒤로가기 말고 홈 버튼을 눌러 주세요</div>' : '')
         + '</div>';
